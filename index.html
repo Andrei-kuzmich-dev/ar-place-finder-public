@@ -1,0 +1,718 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="theme-color" content="#0b0d10">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>AR Place Finder</title>
+<style>
+:root{
+  --glass:rgba(12,14,18,.68);--glass-b:rgba(255,255,255,.13);
+  --txt:#f4f6f8;--dim:#a6afbb;--acc:#5eead4;--warn:#fbbf24;--bad:#f87171;--ok:#4ade80;
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;background:#0b0d10;color:var(--txt);
+  font:15px/1.35 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  overflow:hidden;overscroll-behavior:none;touch-action:manipulation;-webkit-user-select:none;user-select:none}
+button,input{font:inherit;color:inherit}
+.hidden{display:none!important}
+.dim{color:var(--dim)}
+
+/* camera + compass-mode backdrop */
+#backdrop{position:fixed;inset:0;background:
+  radial-gradient(120% 80% at 50% 0%,#14303a 0%,#0b0d10 60%);}
+#cam{position:fixed;inset:0;width:100%;height:100%;object-fit:cover;background:#0b0d10}
+
+/* markers */
+#stage{position:fixed;inset:0;overflow:hidden;pointer-events:none}
+.marker{position:absolute;left:0;top:0;display:flex;flex-direction:column;align-items:center;will-change:transform;pointer-events:none}
+.marker.off{display:none}
+.bubble{pointer-events:auto;display:flex;flex-direction:column;align-items:center;padding:6px 12px;border-radius:12px;
+  background:var(--glass);border:1px solid var(--glass-b);max-width:46vw;text-align:center;
+  backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);box-shadow:0 2px 14px rgba(0,0,0,.4)}
+.bubble b{font-size:14px;font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+.bubble span{font-size:12.5px;color:var(--dim);font-variant-numeric:tabular-nums}
+.stem{width:2px;height:12px;background:linear-gradient(var(--c),rgba(255,255,255,.15))}
+.dot{width:14px;height:14px;border-radius:50%;background:var(--c);border:2px solid #fff;box-shadow:0 0 0 4px rgba(255,255,255,.18),0 1px 8px rgba(0,0,0,.5)}
+.marker.sel .bubble{border-color:var(--c);box-shadow:0 0 0 1px var(--c),0 2px 14px rgba(0,0,0,.4)}
+.marker.sel .bubble b{color:#fff}
+.marker.sel .dot{width:18px;height:18px;margin-bottom:-2px}
+
+/* off-screen pointer for the selected place */
+#edge{position:fixed;left:0;top:0;width:46px;height:46px;margin:-23px 0 0 -23px;border-radius:50%;
+  background:var(--glass);border:2px solid var(--c,var(--acc));display:grid;place-items:center;pointer-events:none;
+  backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px)}
+#edge svg{width:24px;height:24px;fill:var(--c,var(--acc))}
+
+/* top bar */
+#top{position:fixed;top:0;left:0;right:0;padding:calc(10px + env(safe-area-inset-top)) 10px 0;
+  display:flex;justify-content:space-between;align-items:flex-start;pointer-events:none}
+#top>*{pointer-events:auto}
+.chips{display:flex;flex-direction:column;gap:6px;align-items:flex-start}
+.chip{display:inline-flex;align-items:center;gap:7px;padding:5px 11px;border-radius:999px;background:var(--glass);
+  border:1px solid var(--glass-b);font-size:12.5px;font-variant-numeric:tabular-nums;
+  backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px)}
+.chip i{width:8px;height:8px;border-radius:50%;background:var(--dim);flex:none}
+.chip.ok i{background:var(--ok)}.chip.warn i{background:var(--warn)}.chip.bad i{background:var(--bad)}
+button.chip{cursor:pointer}
+#radar{width:96px;height:96px}
+
+/* bottom area */
+#bottom{position:fixed;left:0;right:0;bottom:0;display:flex;flex-direction:column;gap:10px;
+  padding:0 10px calc(10px + env(safe-area-inset-bottom));pointer-events:none}
+#bottom>*{pointer-events:auto}
+.glass{background:var(--glass);border:1px solid var(--glass-b);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px)}
+#hud{display:flex;align-items:center;gap:12px;padding:10px 12px;border-radius:18px}
+#hudArrow{width:46px;height:46px;border-radius:50%;background:rgba(255,255,255,.09);display:grid;place-items:center;flex:none}
+#hudArrow svg{width:26px;height:26px;fill:var(--c,var(--acc))}
+#hudArrow .tick{display:none;font-size:24px;color:var(--ok)}
+#hudArrow.aligned svg{display:none}#hudArrow.aligned .tick{display:block}
+#hudTxt{flex:1;min-width:0}
+#hudTxt b{display:block;font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#hudTxt span{color:var(--dim);font-variant-numeric:tabular-nums;font-size:13.5px}
+#sheet{border-radius:20px;display:flex;flex-direction:column;overflow:hidden;max-height:38vh}
+#sheetHead{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 10px 8px 16px}
+#sheetHead strong{font-size:15px}
+#sheetHead .grab{flex:1;height:28px;display:flex;align-items:center;cursor:pointer}
+#sheetHead .grab span{font-weight:650}
+#sheetHead .grab em{font-style:normal;color:var(--dim);margin-left:8px;font-size:13px}
+#list{overflow:auto;padding:0 6px 8px;-webkit-overflow-scrolling:touch}
+#sheet.collapsed #list{display:none}
+.empty{padding:6px 12px 12px;color:var(--dim)}
+.item{display:flex;align-items:center;gap:11px;padding:8px 6px 8px 10px;border-radius:13px;cursor:pointer}
+.item.sel{background:rgba(255,255,255,.1)}
+.cdot{width:12px;height:12px;border-radius:50%;background:var(--c);flex:none;border:2px solid rgba(255,255,255,.85)}
+.info{flex:1;min-width:0}
+.nm{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mt{font-size:13px;color:var(--dim);font-variant-numeric:tabular-nums}
+.rn{width:100%;background:rgba(255,255,255,.12);border:1px solid var(--glass-b);border-radius:8px;padding:4px 8px;-webkit-user-select:text;user-select:text}
+.ib{width:36px;height:36px;border-radius:10px;border:0;background:transparent;display:grid;place-items:center;color:var(--dim);cursor:pointer;flex:none}
+.ib:active{background:rgba(255,255,255,.12)}
+.ib svg{width:18px;height:18px;fill:currentColor}
+
+.btn{border:1px solid var(--glass-b);background:rgba(255,255,255,.1);border-radius:12px;padding:9px 15px;cursor:pointer}
+.btn:active{filter:brightness(1.3)}
+.btn.pri{background:var(--acc);color:#062a25;border:0;font-weight:650}
+.btn.sm{padding:6px 12px;font-size:13.5px;border-radius:10px}
+.btn:disabled{opacity:.45}
+
+/* full-screen overlays */
+#start{position:fixed;inset:0;z-index:50;display:flex;align-items:center;justify-content:center;padding:24px;
+  background:linear-gradient(160deg,#0b0d10 0%,#102a33 100%)}
+#start .card{max-width:440px;width:100%}
+#start h1{font-size:30px;line-height:1.1;margin:0 0 10px;letter-spacing:-.02em}
+#start p{color:var(--dim);margin:0 0 14px}
+#start ol{margin:0 0 20px;padding-left:20px;color:var(--txt)}
+#start li{margin:4px 0}
+#start .row{display:flex;flex-direction:column;gap:10px}
+#start .fine{font-size:12.5px;margin:16px 0 0;color:var(--dim)}
+#msg{margin:0 0 14px;padding:10px 12px;border-radius:12px;background:rgba(251,191,36,.14);border:1px solid rgba(251,191,36,.4);color:#fde68a;font-size:14px}
+
+.panel{position:fixed;inset:0;z-index:40;background:#0b0d10;display:flex;flex-direction:column;
+  padding:calc(12px + env(safe-area-inset-top)) 14px calc(14px + env(safe-area-inset-bottom))}
+.panel header{display:flex;align-items:center;justify-content:space-between;margin-bottom:12px}
+.panel h2{margin:0;font-size:19px}
+.tabs{display:flex;gap:6px;margin-bottom:12px}
+.tab{flex:1;padding:9px 6px;border-radius:11px;border:1px solid var(--glass-b);background:transparent;cursor:pointer;color:var(--dim)}
+.tab[aria-selected=true]{background:rgba(94,234,212,.15);border-color:rgba(94,234,212,.5);color:var(--txt)}
+.tabbody{flex:1;min-height:0;display:flex;flex-direction:column;gap:10px}
+.field{display:flex;gap:8px}
+.field input[type=text],.txt{flex:1;min-width:0;padding:11px 13px;border-radius:12px;border:1px solid var(--glass-b);background:rgba(255,255,255,.07);-webkit-user-select:text;user-select:text}
+#results{overflow:auto;display:flex;flex-direction:column;gap:6px}
+.res{padding:10px 12px;border-radius:12px;background:rgba(255,255,255,.06);border:1px solid transparent;cursor:pointer;text-align:left}
+.res:active{background:rgba(255,255,255,.14)}
+.res b{display:block}
+.res span{color:var(--dim);font-size:13px;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#map{flex:1;min-height:220px;border-radius:14px;overflow:hidden;background:#161a20}
+.leaflet-container{font:inherit}
+.hint{font-size:13.5px;color:var(--dim);margin:0}
+.set{display:flex;flex-direction:column;gap:6px;padding:12px 0;border-bottom:1px solid var(--glass-b)}
+.set label{display:flex;justify-content:space-between;gap:10px;font-weight:600}
+.set label em{font-style:normal;color:var(--acc);font-variant-numeric:tabular-nums}
+.set input[type=range]{width:100%;accent-color:var(--acc)}
+.set .tg{display:flex;justify-content:space-between;align-items:center;font-weight:600}
+.set input[type=checkbox]{width:22px;height:22px;accent-color:var(--acc)}
+
+#toast{position:fixed;left:50%;top:calc(126px + env(safe-area-inset-top));transform:translate(-50%,-12px);z-index:60;opacity:0;pointer-events:none;
+  display:flex;align-items:center;gap:12px;padding:10px 14px;border-radius:14px;max-width:88vw;font-size:14px;transition:opacity .2s,transform .2s}
+#toast.show{opacity:1;transform:translate(-50%,0)}
+#toast button{border:0;background:transparent;color:var(--acc);font-weight:650;padding:6px 6px;cursor:pointer}
+#toast.show button{pointer-events:auto}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<div id="backdrop"></div>
+<video id="cam" playsinline muted autoplay></video>
+<div id="stage"></div>
+<div id="edge" class="hidden"><svg viewBox="0 0 24 24"><path d="M4 11h11.2l-4.6-4.6L12 5l7 7-7 7-1.4-1.4 4.6-4.6H4z"/></svg></div>
+
+<div id="top">
+  <div class="chips">
+    <span class="chip warn" id="gpsChip"><i></i><em>GPS off</em></span>
+    <span class="chip warn" id="cmpChip"><i></i><em>Compass off</em></span>
+    <button class="chip" id="gearBtn">Settings</button>
+  </div>
+  <canvas id="radar" width="200" height="200" aria-label="Radar of saved places"></canvas>
+</div>
+
+<div id="bottom">
+  <div id="hud" class="glass hidden">
+    <div id="hudArrow"><svg viewBox="0 0 24 24"><path d="M12 3l7 8h-4.5v9h-5v-9H5z"/></svg><span class="tick">&#10003;</span></div>
+    <div id="hudTxt"><b id="hudName"></b><span id="hudSub"></span></div>
+    <button class="btn sm" id="alignBtn">Align</button>
+  </div>
+  <section id="sheet" class="glass">
+    <div id="sheetHead">
+      <div class="grab" id="grab"><span>Places</span><em id="count"></em></div>
+      <button class="btn pri sm" id="addBtn">Add place</button>
+    </div>
+    <div id="list"></div>
+  </section>
+</div>
+
+<!-- Start screen -->
+<div id="start">
+  <div class="card">
+    <h1>AR Place Finder</h1>
+    <p>Save places, then hold up your phone and see where each one is. Labels float over the camera view in the right direction, with the distance, using your GPS and compass.</p>
+    <div id="msg" class="hidden"></div>
+    <ol>
+      <li>Allow camera, location and motion access.</li>
+      <li>Add places by search, map, or your current spot.</li>
+      <li>Look around. Tap a place to get an arrow to it.</li>
+    </ol>
+    <div class="row">
+      <button class="btn pri" id="startBtn">Start AR</button>
+      <button class="btn" id="noCamBtn">Start without camera (compass view)</button>
+    </div>
+    <p class="fine">Phone GPS is usually accurate to 5–20 m and compasses to 5–15°, so labels for nearby places can wobble. If everything is shifted to one side, use Align (or the heading offset in Settings). Keep an eye on where you are walking.</p>
+  </div>
+</div>
+
+<!-- Add place -->
+<div id="addPanel" class="panel hidden">
+  <header><h2>Add a place</h2><button class="btn sm" id="addClose">Close</button></header>
+  <div class="tabs" role="tablist">
+    <button class="tab" role="tab" data-tab="find">Search</button>
+    <button class="tab" role="tab" data-tab="map">Pick on map</button>
+    <button class="tab" role="tab" data-tab="here">My spot</button>
+  </div>
+  <div class="tabbody" id="tab-find">
+    <div class="field"><input type="text" id="q" placeholder="Name, address, or coordinates / Maps link" autocomplete="off" autocapitalize="off" enterkeyhint="search"><button class="btn pri" id="qGo">Find</button></div>
+    <p class="hint">Search covers shops, landmarks, streets and towns. You can also paste coordinates like 59.4370, 24.7536 or a long Google Maps link.</p>
+    <div id="results"></div>
+  </div>
+  <div class="tabbody hidden" id="tab-map">
+    <p class="hint" id="mapHint">Tap the map to drop a pin.</p>
+    <div id="map"></div>
+    <div class="field"><input type="text" id="pinName" placeholder="Name for this pin" maxlength="60"><button class="btn pri" id="pinAdd" disabled>Add</button></div>
+  </div>
+  <div class="tabbody hidden" id="tab-here">
+    <p class="hint" id="hereInfo">Waiting for GPS…</p>
+    <div class="field"><input type="text" id="hereName" placeholder="Name (e.g. Parked car)" maxlength="60"><button class="btn pri" id="hereAdd">Save spot</button></div>
+    <p class="hint">Good for your car, your tent, or a meeting point. Stand where you want the marker, then save.</p>
+  </div>
+</div>
+
+<!-- Settings -->
+<div id="setPanel" class="panel hidden">
+  <header><h2>Settings</h2><button class="btn sm" id="setClose">Done</button></header>
+  <div style="overflow:auto">
+    <div class="set"><div class="tg"><span>Show camera</span><input type="checkbox" id="camToggle" checked></div>
+      <p class="hint">Turn off for a plain compass view that saves battery.</p></div>
+    <div class="set"><label for="fov">Camera field of view <em id="fovVal"></em></label>
+      <input type="range" id="fov" min="40" max="100" step="1">
+      <p class="hint">Stand somewhere you can see two landmarks. Adjust until the labels move across the screen at the same speed as the real things.</p></div>
+    <div class="set"><label for="off">Heading offset <em id="offVal"></em></label>
+      <input type="range" id="off" min="-90" max="90" step="0.5">
+      <p class="hint">Fixes a steady left or right error (a compass points to magnetic north, which can differ by several degrees). Easier: select a place, aim the screen centre at it in real life, and tap Align.</p>
+      <div><button class="btn sm" id="offReset">Reset offset</button></div></div>
+    <div class="set"><div class="tg"><span>Saved places</span><button class="btn sm" id="clearAll">Delete all</button></div>
+      <p class="hint">Places are stored only on this phone, in this browser.</p></div>
+  </div>
+</div>
+
+<div id="toast" class="glass"></div>
+
+<script>
+// ==MATH START==
+const D2R=Math.PI/180,R2D=180/Math.PI,EARTH=6371008.8;
+const wrap360=a=>((a%360)+360)%360;
+const wrap180=a=>wrap360(a+180)-180;
+
+function distBearing(lat1,lon1,lat2,lon2){
+  const p1=lat1*D2R,p2=lat2*D2R,dp=(lat2-lat1)*D2R,dl=(lon2-lon1)*D2R;
+  const a=Math.sin(dp/2)**2+Math.cos(p1)*Math.cos(p2)*Math.sin(dl/2)**2;
+  const d=2*EARTH*Math.atan2(Math.sqrt(a),Math.sqrt(1-a));
+  const y=Math.sin(dl)*Math.cos(p2);
+  const x=Math.cos(p1)*Math.sin(p2)-Math.sin(p1)*Math.cos(p2)*Math.cos(dl);
+  return {d,b:wrap360(Math.atan2(y,x)*R2D)};
+}
+// W3C DeviceOrientation (alpha,beta,gamma in degrees) -> 3x3 row-major rotation, device frame -> earth frame (East,North,Up)
+function eulerToMatrix(alpha,beta,gamma){
+  const a=alpha*D2R,b=beta*D2R,g=gamma*D2R;
+  const cA=Math.cos(a),sA=Math.sin(a),cB=Math.cos(b),sB=Math.sin(b),cG=Math.cos(g),sG=Math.sin(g);
+  return [
+    cA*cG-sA*sB*sG, -sA*cB, cA*sG+sA*sB*cG,
+    sA*cG+cA*sB*sG,  cA*cB, sA*sG-cA*sB*cG,
+    -cB*sG,          sB,    cB*cG
+  ];
+}
+// The rear camera looks along the device's -Z axis.
+const headingOf=R=>wrap360(Math.atan2(-R[2],-R[5])*R2D);
+const pitchOf=R=>Math.asin(Math.max(-1,Math.min(1,-R[8])))*R2D;
+// Turn the whole pose clockwise (as seen from above) by offDeg, i.e. add offDeg to every heading.
+function rotateHeading(R,offDeg){
+  const p=-offDeg*D2R,c=Math.cos(p),s=Math.sin(p);
+  return [c*R[0]-s*R[3],c*R[1]-s*R[4],c*R[2]-s*R[5], s*R[0]+c*R[3],s*R[1]+c*R[4],s*R[2]+c*R[5], R[6],R[7],R[8]];
+}
+// Direction (E,N,U unit vector) -> screen-plane components: u right, v up, w = depth in front of the camera.
+// angDeg is screen.orientation.angle (0 in portrait).
+function projectDir(R,tE,tN,tU,angDeg){
+  const x=R[0]*tE+R[3]*tN+R[6]*tU, y=R[1]*tE+R[4]*tN+R[7]*tU, z=R[2]*tE+R[5]*tN+R[8]*tU;
+  const th=angDeg*D2R,c=Math.cos(th),s=Math.sin(th);
+  return {u:x*c-y*s, v:x*s+y*c, w:-z};
+}
+function quatFromMat(m){
+  const t=m[0]+m[4]+m[8];let x,y,z,w;
+  if(t>0){const s=Math.sqrt(t+1)*2;w=s/4;x=(m[7]-m[5])/s;y=(m[2]-m[6])/s;z=(m[3]-m[1])/s;}
+  else if(m[0]>m[4]&&m[0]>m[8]){const s=Math.sqrt(1+m[0]-m[4]-m[8])*2;w=(m[7]-m[5])/s;x=s/4;y=(m[1]+m[3])/s;z=(m[2]+m[6])/s;}
+  else if(m[4]>m[8]){const s=Math.sqrt(1+m[4]-m[0]-m[8])*2;w=(m[2]-m[6])/s;x=(m[1]+m[3])/s;y=s/4;z=(m[5]+m[7])/s;}
+  else{const s=Math.sqrt(1+m[8]-m[0]-m[4])*2;w=(m[3]-m[1])/s;x=(m[2]+m[6])/s;y=(m[5]+m[7])/s;z=s/4;}
+  return [x,y,z,w];
+}
+function matFromQuat(q){
+  const x=q[0],y=q[1],z=q[2],w=q[3];
+  const xx=x*x,yy=y*y,zz=z*z,xy=x*y,xz=x*z,yz=y*z,wx=w*x,wy=w*y,wz=w*z;
+  return [1-2*(yy+zz),2*(xy-wz),2*(xz+wy), 2*(xy+wz),1-2*(xx+zz),2*(yz-wx), 2*(xz-wy),2*(yz+wx),1-2*(xx+yy)];
+}
+function slerp(a,b,t){
+  let d=a[0]*b[0]+a[1]*b[1]+a[2]*b[2]+a[3]*b[3],bb=b;
+  if(d<0){bb=b.map(v=>-v);d=-d;}
+  let s0,s1;
+  if(d>0.9995){s0=1-t;s1=t;}
+  else{const th=Math.acos(d),sn=Math.sin(th);s0=Math.sin((1-t)*th)/sn;s1=Math.sin(t*th)/sn;}
+  const r=[0,1,2,3].map(i=>s0*a[i]+s1*bb[i]);
+  const n=Math.hypot(r[0],r[1],r[2],r[3]);
+  return r.map(v=>v/n);
+}
+// "59.437, 24.7536", "59.437 24.7536", or a Google Maps URL containing coordinates
+function parseCoords(s){
+  s=String(s).trim();
+  let m=s.match(/@(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)/)
+    ||s.match(/!3d(-?\d+(?:\.\d+)?)!4d(-?\d+(?:\.\d+)?)/)
+    ||s.match(/[?&](?:q|ll|query|destination|center)=(-?\d+(?:\.\d+)?)(?:,|%2C)\s*(-?\d+(?:\.\d+)?)/i);
+  if(!m)m=s.match(/^(-?\d{1,3}(?:\.\d+)?)\s*[,;\s]\s*(-?\d{1,3}(?:\.\d+)?)$/);
+  if(!m)return null;
+  const lat=+m[1],lng=+m[2];
+  if(!(Math.abs(lat)<=90&&Math.abs(lng)<=180))return null;
+  return {lat,lng};
+}
+// ==MATH END==
+
+/* ---------- state ---------- */
+const $=s=>document.querySelector(s);
+function h(tag,attrs={},...kids){
+  const e=document.createElement(tag);
+  for(const [k,v] of Object.entries(attrs)){
+    if(k==='class')e.className=v;
+    else if(k==='text')e.textContent=v;
+    else if(k.startsWith('on'))e.addEventListener(k.slice(2),v);
+    else if(v!==false&&v!=null)e.setAttribute(k,v===true?'':v);
+  }
+  for(const k of kids.flat())if(k!=null)e.append(k.nodeType?k:document.createTextNode(k));
+  return e;
+}
+const LS='arPlaceFinder.v1';
+const COLORS=['#5eead4','#fbbf24','#a78bfa','#f472b6','#60a5fa','#fb923c','#a3e635','#f87171'];
+const state={places:[],sel:null,fov:65,off:0,showCam:true};
+try{const s=JSON.parse(localStorage.getItem(LS)||'null');if(s&&typeof s==='object'){
+  if(Array.isArray(s.places))state.places=s.places.filter(p=>p&&isFinite(p.lat)&&isFinite(p.lng)&&p.id).map(p=>({id:String(p.id),name:String(p.name||'Place'),lat:+p.lat,lng:+p.lng,color:p.color||COLORS[0]}));
+  if(isFinite(s.fov))state.fov=+s.fov;if(isFinite(s.off))state.off=+s.off;
+  if(typeof s.showCam==='boolean')state.showCam=s.showCam;if(s.sel)state.sel=s.sel;
+}}catch(e){}
+if(!state.places.some(p=>p.id===state.sel))state.sel=null;
+const save=()=>{try{localStorage.setItem(LS,JSON.stringify(state));}catch(e){}};
+const uid=()=>Math.random().toString(36).slice(2,9);
+
+let user=null,gpsErr=null,started=false,motionDenied=false;
+const geo=new Map();   // place id -> {d,b}
+const cur={R:null,heading:0,pitch:0};
+
+const fmtDist=m=>m<1000?Math.round(m)+' m':m<10000?(m/1000).toFixed(1)+' km':Math.round(m/1000)+' km';
+const DIRS=['N','NE','E','SE','S','SW','W','NW'];
+const dirName=b=>DIRS[Math.round(b/45)%8];
+const screenAngle=()=>(screen.orientation&&typeof screen.orientation.angle==='number')?screen.orientation.angle:(typeof window.orientation==='number'?window.orientation:0);
+
+function toast(msg,action){
+  const t=$('#toast');t.replaceChildren(msg);
+  if(action)t.append(h('button',{text:action.label,onclick:()=>{action.fn();t.classList.remove('show');}}));
+  t.classList.add('show');clearTimeout(toast.t);toast.t=setTimeout(()=>t.classList.remove('show'),action?5000:2600);
+}
+
+/* ---------- places ---------- */
+function recomputeAll(){
+  geo.clear();if(!user)return;
+  for(const p of state.places)geo.set(p.id,distBearing(user.lat,user.lng,p.lat,p.lng));
+}
+const ICON={
+  pen:'<svg viewBox="0 0 24 24"><path d="M3 17.25V21h3.75L17.8 9.94l-3.75-3.75zM20.7 7.04a1 1 0 0 0 0-1.41l-2.34-2.34a1 1 0 0 0-1.41 0l-1.83 1.83 3.75 3.75z"/></svg>',
+  x:'<svg viewBox="0 0 24 24"><path d="M18.3 5.7 12 12l6.3 6.3-1.4 1.4L10.6 13.4 4.3 19.7 2.9 18.3 9.2 12 2.9 5.7 4.3 4.3l6.3 6.3 6.3-6.3z"/></svg>'
+};
+function iconBtn(label,svg,fn){const b=h('button',{class:'ib','aria-label':label,title:label,onclick:fn});b.innerHTML=svg;return b;}
+
+function select(id){state.sel=state.sel===id?null:id;save();rebuildList();}
+function addPlace({name,lat,lng}){
+  const p={id:uid(),name:(name||'').trim()||'Place',lat,lng,color:COLORS[state.places.length%COLORS.length]};
+  state.places.push(p);state.sel=p.id;save();recomputeAll();rebuildAll();
+  toast('Added '+p.name);closeAdd();
+}
+function removePlace(p){
+  const i=state.places.indexOf(p);if(i<0)return;
+  state.places.splice(i,1);if(state.sel===p.id)state.sel=null;
+  save();rebuildAll();
+  toast('Removed '+p.name,{label:'Undo',fn:()=>{state.places.splice(i,0,p);save();recomputeAll();rebuildAll();}});
+}
+function renamePlace(p,nameEl){
+  const inp=h('input',{class:'rn',value:p.name,maxlength:60});let fin=false;
+  nameEl.replaceWith(inp);inp.focus();inp.select();
+  const done=()=>{if(fin)return;fin=true;p.name=inp.value.trim()||p.name;save();rebuildAll();};
+  inp.addEventListener('blur',done);inp.addEventListener('keydown',e=>{if(e.key==='Enter')inp.blur();});
+}
+const metaEls=new Map();
+function rebuildList(){
+  const list=$('#list');list.replaceChildren();metaEls.clear();
+  $('#count').textContent=state.places.length?state.places.length+' saved':'';
+  if(!state.places.length){list.append(h('div',{class:'empty',text:'Nothing saved yet. Tap “Add place” to save somewhere you want to find.'}));return;}
+  for(const p of state.places){
+    const nameEl=h('div',{class:'nm',text:p.name}),meta=h('div',{class:'mt',text:'Waiting for GPS…'});
+    metaEls.set(p.id,meta);
+    list.append(h('div',{class:'item'+(p.id===state.sel?' sel':''),style:'--c:'+p.color,onclick:e=>{if(e.target.closest('button,input'))return;select(p.id);}},
+      h('i',{class:'cdot'}),h('div',{class:'info'},nameEl,meta),
+      iconBtn('Rename '+p.name,ICON.pen,()=>renamePlace(p,nameEl)),
+      iconBtn('Remove '+p.name,ICON.x,()=>removePlace(p))));
+  }
+  updateMeta();
+}
+function updateMeta(){
+  for(const p of state.places){
+    const el=metaEls.get(p.id),g=geo.get(p.id);if(!el)continue;
+    const t=g?fmtDist(g.d)+' · '+dirName(g.b)+' '+Math.round(g.b)+'°':'Waiting for GPS…';
+    if(el.textContent!==t)el.textContent=t;
+  }
+}
+const markers=new Map();
+function rebuildMarkers(){
+  const stage=$('#stage');stage.replaceChildren();markers.clear();
+  for(const p of state.places){
+    const name=h('b',{text:p.name}),dist=h('span',{text:'…'});
+    const stem=h('div',{class:'stem'});
+    const el=h('div',{class:'marker off',style:'--c:'+p.color},
+      h('div',{class:'bubble',onclick:()=>select(p.id)},name,dist),stem,h('div',{class:'dot'}));
+    stage.append(el);markers.set(p.id,{el,dist,stem,t:'',row:-1,sel:false});
+  }
+}
+function rebuildAll(){rebuildList();rebuildMarkers();}
+
+/* ---------- sensors ---------- */
+const orient={mode:null,absSeen:false,t0:0,iosOff:null,acc:null};
+let qTarget=null,qSmooth=null;
+function onOrient(e,isAbs){
+  if(e.alpha==null||e.beta==null||e.gamma==null)return;
+  const m=eulerToMatrix(e.alpha,e.beta,e.gamma);
+  if(isAbs){orient.absSeen=true;orient.mode='abs';}
+  else{
+    if(orient.absSeen)return;
+    if(e.absolute===true)orient.mode='abs';
+    else if(typeof e.webkitCompassHeading==='number'&&!isNaN(e.webkitCompassHeading)){
+      // iOS: relative angles + a separate compass heading. Learn the offset while the phone is roughly upright.
+      orient.mode='ios';orient.acc=e.webkitCompassAccuracy;
+      if(Math.abs(pitchOf(m))<55){
+        const want=wrap180(e.webkitCompassHeading-headingOf(m));
+        orient.iosOff=orient.iosOff==null?want:wrap180(orient.iosOff+0.08*wrap180(want-orient.iosOff));
+      }
+      if(orient.iosOff==null)return;
+    }else{
+      if(Date.now()-orient.t0<1500)return;   // give the absolute event a moment to show up
+      orient.mode='rel';
+    }
+  }
+  qTarget=quatFromMat(m);
+}
+function startGPS(){
+  if(!('geolocation' in navigator)){gpsErr='No GPS on this device';return;}
+  navigator.geolocation.watchPosition(p=>{
+    user={lat:p.coords.latitude,lng:p.coords.longitude,acc:p.coords.accuracy};gpsErr=null;recomputeAll();
+  },e=>{gpsErr=e.code===1?'Location blocked':e.code===3?'GPS timed out':'No GPS fix';},
+  {enableHighAccuracy:true,maximumAge:1000,timeout:20000});
+}
+async function startCamera(){
+  try{
+    const s=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1280},height:{ideal:720}},audio:false});
+    $('#cam').srcObject=s;await $('#cam').play().catch(()=>{});return true;
+  }catch(err){toast('Camera unavailable, using compass view');return false;}
+}
+let wake=null;
+async function keepAwake(){try{if('wakeLock' in navigator)wake=await navigator.wakeLock.request('screen');}catch(e){}}
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&started)keepAwake();});
+
+async function startAll(withCam){
+  const msg=$('#msg');msg.classList.add('hidden');
+  if(!window.isSecureContext){
+    msg.textContent='This page needs HTTPS for camera, GPS and compass. Host it (for example on GitHub Pages) and open that link on your phone. A file opened from storage will not work.';
+    msg.classList.remove('hidden');return;
+  }
+  // iOS asks for motion access, and only from a tap, so it goes first
+  // Some browsers report "denied" here yet still deliver events, so this only raises a warning.
+  try{
+    if(typeof DeviceOrientationEvent!=='undefined'&&typeof DeviceOrientationEvent.requestPermission==='function'){
+      const r=await DeviceOrientationEvent.requestPermission();
+      if(r!=='granted'){motionDenied=true;toast('Motion access was denied. Allow it in browser settings if the compass stays off.');}
+    }
+  }catch(e){}
+  orient.t0=Date.now();
+  window.addEventListener('deviceorientationabsolute',e=>onOrient(e,true),true);
+  window.addEventListener('deviceorientation',e=>onOrient(e,false),true);
+  startGPS();
+  if(withCam){const ok=await startCamera();state.showCam=ok;}else state.showCam=false;
+  applyCam();keepAwake();
+  started=true;$('#start').classList.add('hidden');
+  save();rebuildAll();
+}
+function applyCam(){
+  $('#cam').classList.toggle('hidden',!state.showCam);
+  $('#camToggle').checked=state.showCam;
+}
+
+/* ---------- rendering ---------- */
+function render(R){
+  const W=innerWidth,H=innerHeight,ang=screenAngle();
+  const f=(Math.max(W,H)/2)/Math.tan(state.fov*D2R/2),cx=W/2,cy=H/2;
+  const vis=[];let selInfo=null;
+  for(const p of state.places){
+    const m=markers.get(p.id),g=geo.get(p.id);if(!m)continue;
+    const isSel=p.id===state.sel;
+    if(m.sel!==isSel){m.el.classList.toggle('sel',isSel);m.sel=isSel;}
+    if(!g){m.el.classList.add('off');continue;}
+    const br=g.b*D2R,pr=projectDir(R,Math.sin(br),Math.cos(br),0,ang);
+    const x=cx+f*pr.u/pr.w,y=cy-f*pr.v/pr.w;
+    const on=pr.w>0.05&&x>-70&&x<W+70&&y>-100&&y<H+60;
+    const t=fmtDist(g.d);if(m.t!==t){m.dist.textContent=t;m.t=t;}
+    if(isSel)selInfo={p,g,pr,on};
+    if(on)vis.push({p,m,g,x,y});else m.el.classList.add('off');
+  }
+  // stack overlapping labels upward, nearest places keep the lowest row
+  vis.sort((a,b)=>a.g.d-b.g.d);
+  const rows=[];
+  for(const it of vis){
+    let r=0;
+    for(;;r++){
+      if(!rows[r])rows[r]=[];
+      if(rows[r].every(px=>Math.abs(px-it.x)>140))break;
+    }
+    rows[r].push(it.x);
+    if(it.m.row!==r){it.m.stem.style.height=(12+r*58)+'px';it.m.row=r;}
+    it.m.el.classList.remove('off');
+    it.m.el.style.transform='translate('+it.x.toFixed(1)+'px,'+it.y.toFixed(1)+'px) translate(-50%,-100%)';
+  }
+  renderHud(selInfo,W,H);
+}
+const hud={name:'',sub:'',rot:null,aligned:null};
+function renderHud(info,W,H){
+  const box=$('#hud'),edge=$('#edge');
+  if(!info){box.classList.add('hidden');edge.classList.add('hidden');return;}
+  box.classList.remove('hidden');
+  const {p,g,pr,on}=info;
+  box.style.setProperty('--c',p.color);edge.style.setProperty('--c',p.color);
+  const aligned=pr.w>0.985;
+  const sub=fmtDist(g.d)+' · '+dirName(g.b)+' '+Math.round(g.b)+'°';
+  if(hud.name!==p.name){$('#hudName').textContent=p.name;hud.name=p.name;}
+  if(hud.sub!==sub){$('#hudSub').textContent=sub;hud.sub=sub;}
+  if(hud.aligned!==aligned){$('#hudArrow').classList.toggle('aligned',aligned);hud.aligned=aligned;}
+  const rot=Math.hypot(pr.u,pr.v)<1e-3?180:Math.atan2(pr.u,pr.v)*R2D;
+  if(hud.rot===null||Math.abs(rot-hud.rot)>0.7){$('#hudArrow svg').style.transform='rotate('+rot.toFixed(1)+'deg)';hud.rot=rot;}
+  if(on){edge.classList.add('hidden');return;}
+  // arrow pinned to the edge of the free screen area, pointing toward the place
+  const bh=$('#bottom').offsetHeight;
+  const rect={l:34,r:W-34,t:120,b:Math.max(200,H-bh-24)};
+  const ox=(rect.l+rect.r)/2,oy=(rect.t+rect.b)/2;
+  let dx=pr.u,dy=-pr.v;const L=Math.hypot(dx,dy);
+  if(L<1e-3){dx=1;dy=0;}else{dx/=L;dy/=L;}
+  let s=Infinity;
+  if(dx>1e-6)s=Math.min(s,(rect.r-ox)/dx);if(dx<-1e-6)s=Math.min(s,(rect.l-ox)/dx);
+  if(dy>1e-6)s=Math.min(s,(rect.b-oy)/dy);if(dy<-1e-6)s=Math.min(s,(rect.t-oy)/dy);
+  edge.classList.remove('hidden');
+  edge.style.transform='translate('+(ox+dx*s).toFixed(1)+'px,'+(oy+dy*s).toFixed(1)+'px)';
+  edge.firstElementChild.style.transform='rotate('+(Math.atan2(dy,dx)*R2D).toFixed(1)+'deg)';
+}
+const radar=$('#radar'),rctx=radar.getContext('2d');
+function drawRadar(){
+  const c=rctx,S=200,r=88,hd=cur.heading;
+  c.clearRect(0,0,S,S);c.save();c.translate(S/2,S/2);
+  c.fillStyle='rgba(12,14,18,.7)';c.beginPath();c.arc(0,0,r+8,0,Math.PI*2);c.fill();
+  c.lineWidth=1.5;c.strokeStyle='rgba(255,255,255,.2)';
+  for(const k of [1,.5]){c.beginPath();c.arc(0,0,r*k,0,Math.PI*2);c.stroke();}
+  const W=innerWidth,H=innerHeight,f=(Math.max(W,H)/2)/Math.tan(state.fov*D2R/2),half=Math.atan((Math.min(W,H)/2)/f);
+  c.fillStyle='rgba(94,234,212,.22)';c.beginPath();c.moveTo(0,0);c.arc(0,0,r,-Math.PI/2-half,-Math.PI/2+half);c.closePath();c.fill();
+  const na=-hd*D2R;c.fillStyle='#f87171';c.font='700 20px system-ui,sans-serif';c.textAlign='center';c.textBaseline='middle';
+  c.fillText('N',Math.sin(na)*(r-1),-Math.cos(na)*(r-1));
+  let dmax=100;for(const p of state.places){const g=geo.get(p.id);if(g)dmax=Math.max(dmax,g.d);}
+  for(const p of state.places){
+    const g=geo.get(p.id);if(!g)continue;
+    const a=(g.b-hd)*D2R,rr=Math.sqrt(g.d/dmax)*(r-12),x=Math.sin(a)*rr,y=-Math.cos(a)*rr;
+    c.fillStyle=p.color;c.beginPath();c.arc(x,y,p.id===state.sel?8:5.5,0,Math.PI*2);c.fill();
+    if(p.id===state.sel){c.strokeStyle='#fff';c.lineWidth=2.5;c.stroke();}
+  }
+  c.fillStyle='#fff';c.beginPath();c.arc(0,0,4.5,0,Math.PI*2);c.fill();
+  c.restore();
+}
+let frameN=0;
+function frame(){
+  requestAnimationFrame(frame);
+  if(!qTarget)return;
+  qSmooth=qSmooth?slerp(qSmooth,qTarget,0.35):qTarget.slice();
+  const off=(orient.mode==='ios'?orient.iosOff||0:0)+state.off;
+  const R=rotateHeading(matFromQuat(qSmooth),off);
+  cur.R=R;cur.heading=headingOf(R);cur.pitch=pitchOf(R);
+  render(R);
+  if((frameN++&1)===0)drawRadar();
+}
+function setChip(id,cls,txt){
+  const el=$(id);const c='chip '+cls;if(el.className!==c)el.className=c;
+  const em=el.querySelector('em');if(em.textContent!==txt)em.textContent=txt;
+}
+function updateChips(){
+  if(!started){return;}
+  if(gpsErr)setChip('#gpsChip','bad',gpsErr);
+  else if(!user)setChip('#gpsChip','warn','GPS searching…');
+  else setChip('#gpsChip',user.acc<=20?'ok':user.acc<=60?'warn':'bad','GPS ±'+Math.round(user.acc)+' m');
+  if(!orient.mode)setChip('#cmpChip',Date.now()-orient.t0>3000?'bad':'warn',Date.now()-orient.t0>3000?(motionDenied?'Motion access denied':'No motion sensor data'):'Compass starting…');
+  else if(orient.mode==='rel')setChip('#cmpChip','bad','No compass north');
+  else if(orient.mode==='ios'&&orient.iosOff==null)setChip('#cmpChip','warn','Hold phone upright');
+  else if(orient.mode==='ios'&&(orient.acc<0||orient.acc>25))setChip('#cmpChip','warn','Wave phone in a figure 8');
+  else setChip('#cmpChip','ok',Math.round(cur.heading)+'° '+dirName(cur.heading));
+  updateMeta();
+}
+setInterval(updateChips,300);
+
+/* ---------- align ---------- */
+$('#alignBtn').onclick=()=>{
+  const g=geo.get(state.sel);
+  if(!g||!cur.R){toast('Waiting for GPS and compass');return;}
+  if(Math.abs(cur.pitch)>60){toast('Hold the phone upright, aimed at the place');return;}
+  state.off=Math.max(-90,Math.min(90,wrap180(state.off+wrap180(g.b-cur.heading))));
+  save();syncSettings();toast('Aligned: heading offset '+state.off.toFixed(1)+'°');
+};
+
+/* ---------- add panel ---------- */
+const addPanel=$('#addPanel');
+function openAdd(tab){$('#toast').classList.remove('show');addPanel.classList.remove('hidden');setTab(tab||'find');}
+function closeAdd(){addPanel.classList.add('hidden');}
+function setTab(t){
+  for(const b of addPanel.querySelectorAll('.tab'))b.setAttribute('aria-selected',String(b.dataset.tab===t));
+  for(const id of ['find','map','here'])$('#tab-'+id).classList.toggle('hidden',id!==t);
+  if(t==='map')showMap();
+  if(t==='here')updateHere();
+  if(t==='find')setTimeout(()=>$('#q').focus(),50);
+}
+addPanel.querySelectorAll('.tab').forEach(b=>b.onclick=()=>setTab(b.dataset.tab));
+$('#addBtn').onclick=()=>openAdd('find');$('#addClose').onclick=closeAdd;
+
+function resultRow(title,sub,fn){return h('button',{class:'res',onclick:fn},h('b',{text:title}),h('span',{text:sub}));}
+async function doSearch(){
+  const q=$('#q').value.trim();if(!q)return;
+  const box=$('#results');box.replaceChildren();
+  const c=parseCoords(q);
+  if(c){box.append(resultRow('Add these coordinates',c.lat.toFixed(5)+', '+c.lng.toFixed(5),()=>addPlace({name:'Pinned spot',lat:c.lat,lng:c.lng})));return;}
+  if(/^https?:\/\//i.test(q)&&/goo\.gl|maps\.app/i.test(q)){box.append(h('p',{class:'hint',text:'Short Maps links can’t be read here. Open the link, then paste the long address from the browser bar, or use Pick on map.'}));return;}
+  box.append(h('p',{class:'hint',text:'Searching…'}));$('#qGo').disabled=true;
+  try{
+    let url='https://nominatim.openstreetmap.org/search?format=jsonv2&limit=8&q='+encodeURIComponent(q);
+    if(user)url+='&viewbox='+[user.lng-1,user.lat+1,user.lng+1,user.lat-1].join(',');
+    const r=await fetch(url,{headers:{Accept:'application/json'}});
+    if(!r.ok)throw new Error('Search failed ('+r.status+')');
+    const list=await r.json();
+    box.replaceChildren();
+    if(!list.length){box.append(h('p',{class:'hint',text:'No results. Try a nearby street or town name.'}));return;}
+    for(const it of list){
+      const lat=+it.lat,lng=+it.lon,name=it.name||String(it.display_name).split(',')[0];
+      const away=user?'  ·  '+fmtDist(distBearing(user.lat,user.lng,lat,lng).d)+' away':'';
+      box.append(resultRow(name,String(it.display_name)+away,()=>addPlace({name,lat,lng})));
+    }
+  }catch(e){
+    box.replaceChildren(h('p',{class:'hint',text:(e&&e.message?e.message:'Search failed')+'. Check your connection, or paste coordinates instead.'}));
+  }finally{$('#qGo').disabled=false;}
+}
+$('#qGo').onclick=doSearch;
+$('#q').addEventListener('keydown',e=>{if(e.key==='Enter')doSearch();});
+
+function updateHere(){
+  $('#hereInfo').textContent=user?'Current position: '+user.lat.toFixed(5)+', '+user.lng.toFixed(5)+'  (±'+Math.round(user.acc)+' m)':'Waiting for GPS… start AR first and allow location.';
+  $('#hereAdd').disabled=!user;
+}
+$('#hereAdd').onclick=()=>{if(user)addPlace({name:$('#hereName').value||'My spot',lat:user.lat,lng:user.lng});$('#hereName').value='';};
+
+let map=null,pin=null,pinLL=null,mapLayer=null;
+function loadLeaflet(){
+  return new Promise((res,rej)=>{
+    if(window.L)return res();
+    const l=document.createElement('link');l.rel='stylesheet';l.href='https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css';document.head.append(l);
+    const s=document.createElement('script');s.src='https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js';
+    s.onload=()=>res();s.onerror=()=>rej(new Error('Map library failed to load'));document.head.append(s);
+  });
+}
+async function showMap(){
+  const hint=$('#mapHint');
+  try{await loadLeaflet();}catch(e){hint.textContent='The map needs an internet connection. Use Search or My spot instead.';return;}
+  if(!map){
+    map=L.map('map',{zoomControl:true});
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'&copy; OpenStreetMap contributors'}).addTo(map);
+    mapLayer=L.layerGroup().addTo(map);
+    map.on('click',e=>{
+      pinLL=e.latlng;
+      if(pin)pin.setLatLng(pinLL);else pin=L.circleMarker(pinLL,{radius:9,color:'#fff',weight:3,fillColor:'#5eead4',fillOpacity:1}).addTo(map);
+      $('#pinAdd').disabled=false;hint.textContent='Pin at '+pinLL.lat.toFixed(5)+', '+pinLL.lng.toFixed(5)+'. Name it and add.';
+    });
+  }
+  mapLayer.clearLayers();
+  for(const p of state.places)L.circleMarker([p.lat,p.lng],{radius:6,color:'#fff',weight:2,fillColor:p.color,fillOpacity:1}).bindTooltip(p.name).addTo(mapLayer);
+  if(user)L.circleMarker([user.lat,user.lng],{radius:7,color:'#60a5fa',weight:3,fillColor:'#fff',fillOpacity:1}).addTo(mapLayer);
+  if(!map._viewSet){map._viewSet=true;
+    if(user)map.setView([user.lat,user.lng],15);
+    else if(state.places.length)map.fitBounds(state.places.map(p=>[p.lat,p.lng]),{maxZoom:15,padding:[30,30]});
+    else map.setView([20,0],2);
+  }
+  setTimeout(()=>map.invalidateSize(),60);
+}
+$('#pinAdd').onclick=()=>{if(!pinLL)return;addPlace({name:$('#pinName').value||'Dropped pin',lat:pinLL.lat,lng:pinLL.lng});$('#pinName').value='';};
+
+/* ---------- settings + misc UI ---------- */
+function syncSettings(){
+  $('#fov').value=state.fov;$('#fovVal').textContent=state.fov+'°';
+  $('#off').value=state.off;$('#offVal').textContent=(state.off>0?'+':'')+state.off.toFixed(1)+'°';
+}
+$('#gearBtn').onclick=()=>{syncSettings();$('#toast').classList.remove('show');$('#setPanel').classList.remove('hidden');};
+$('#setClose').onclick=()=>$('#setPanel').classList.add('hidden');
+$('#fov').oninput=e=>{state.fov=+e.target.value;$('#fovVal').textContent=state.fov+'°';save();};
+$('#off').oninput=e=>{state.off=+e.target.value;$('#offVal').textContent=(state.off>0?'+':'')+state.off.toFixed(1)+'°';save();};
+$('#offReset').onclick=()=>{state.off=0;save();syncSettings();};
+$('#camToggle').onchange=e=>{state.showCam=e.target.checked;save();applyCam();};
+$('#clearAll').onclick=()=>{
+  if(!state.places.length)return;
+  const old=state.places.slice(),oldSel=state.sel;
+  state.places=[];state.sel=null;save();rebuildAll();$('#setPanel').classList.add('hidden');
+  toast('Deleted all places',{label:'Undo',fn:()=>{state.places=old;state.sel=oldSel;save();recomputeAll();rebuildAll();}});
+};
+$('#grab').onclick=()=>$('#sheet').classList.toggle('collapsed');
+$('#startBtn').onclick=()=>startAll(true);
+$('#noCamBtn').onclick=()=>startAll(false);
+
+rebuildAll();syncSettings();applyCam();
+if(!window.isSecureContext){const m=$('#msg');m.textContent='Camera, GPS and compass only work over HTTPS. Host this file (GitHub Pages is free) and open the link on your phone.';m.classList.remove('hidden');}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
